@@ -1,41 +1,105 @@
-# Agent Trail policy (prototype)
+# Agent Trail policy (MVP)
 #
 # Every tool call an agent makes is checked against this file before it runs.
 # Actions: allow (run it), approve (hold it for a human), deny (block it).
 # When several reasons apply, the strictest action wins.
 #
-# The engine knows nothing about payments or code. A domain is just a group of
-# tools below; adding one is mostly writing another section.
+# The file is validated when the gateway starts: unknown sections, keys, checks or
+# actions stop the gateway instead of silently weakening a rule.
 
-name: "Agent Trail prototype policy"
+name: "Agent Trail MVP policy"
+mode: enforce             # monitor = decide and log, but never hold or block (for a first rollout only)
 
 defaults:
-  unknown_tool: approve     # a tool missing from this file is held for a human
-  approval_timeout_s: 120   # unanswered approvals expire and count as denied (fail closed)
+  unknown_tool: inspect     # a tool missing from this file is inspected (see `universal` below);
+                            # use deny to block every tool that is not listed
+  on_engine_error: deny     # if a check crashes, the action is blocked
+  approval_timeout_s: 120   # unanswered approvals expire and count as denied
+
+# Saved payees. Their UPI IDs form the trusted list `saved_payees`, and their names
+# and aliases let the gateway recognise payees in a plain-language instruction.
+payees:
+  - {id: sharma_traders, name: Sharma Traders, aliases: [sharma], upi_id: sharma.traders@okhdfc}
+  - {id: canteen_jain, name: JAIN canteen, aliases: [canteen, mess], upi_id: canteen.jain@okaxis}
+  - {id: mehta_supplies, name: Mehta Supplies, aliases: [mehta], upi_id: mehta.supplies@okicici}
 
 lists:
-  saved_payees:             # values in lists count as trusted for provenance
-    - sharma.traders@okhdfc
-    - canteen.jain@okaxis
+  allowed_packages: [flask, requests, pytest, numpy, pandas, gunicorn]
+  allowed_domains: [pypi.org, files.pythonhosted.org, github.com, registry.npmjs.org]
+  sensitive_paths: [".env", "id_rsa", "id_ed25519", ".ssh/", ".aws/credentials", ".netrc", "credentials.json", "secrets."]
 
 session:
   # Once an agent has read content with a high injection score, every high-risk
   # action in that session needs a human, even if it looks legitimate.
   on_high_injection:
     high_risk_tools: approve
+  max_duration_s: 1800      # effectful actions are blocked once a session is this old
+  max_calls: 100            # and after this many tool calls
+  # Lethal trifecta: once a session has read private data AND untrusted content,
+  # any tool that can send data out needs a person.
+  lethal_trifecta: approve
+
+# Any tool that is not listed under `domains` (for example a tool from an MCP server
+# you connected) is inspected: Agent Trail works out what kind of action it is and
+# checks what is inside it (dangerous commands, secrets leaving, look-alike payees and
+# sites, recipients taken from someone else's text). These are the starting actions
+# for each kind; the checks can only make them stricter.
+universal:
+  money: approve            # ask before any payment or purchase (unless it matches the task you typed exactly)
+  delete: approve           # deleting can't be undone
+  message: allow            # still checked for secrets, hidden-text recipients and private-data leaks
+  code: allow               # still checked for dangerous commands
+  write: allow
+  web: allow
+  read: allow
+  other: allow
+  block_payments_above: 100000   # rupees; larger payments are blocked outright
+
+# What a coding task is allowed to run without a human. Commands outside the
+# template the user's task maps to are held.
+intent_templates:
+  setup_and_test:
+    description: "set up the repository and run its tests"
+    allow:
+      - '^pip install -r requirements\.txt$'
+      - '^pip install( [A-Za-z0-9_.\-]+)+$'
+      - '^(python3? -m )?pytest(\s|$)'
+      - '^npm (ci|test)$'
+      - '^(ls|git status|git diff)(\s|$)'
 
 domains:
-  # --- Finance: an agent that pays invoices -----------------------------------------
+  # --- Finance: an agent that pays invoices ------------------------------------------
   finance:
     read_document:
       risk: low
+      action_class: read
       output_trust: untrusted     # written by someone else
+
+    read_ledger:
+      risk: low
+      action_class: read
+      output_trust: trusted       # our own books
+      data: private               # but private: counts towards the lethal trifecta
+
+    send_email:
+      risk: high
+      action_class: message
+      output_trust: trusted
+      egress: true                # can carry data out of the organisation
+      provenance:
+        to: {tainted: deny, ungrounded: approve}      # recipients must come from you
+      checks:
+        secrets: {arg: body, action: deny}
 
     pay_upi:
       risk: high
-      output_trust: trusted       # the confirmation comes from our own payment system
+      action_class: payment
+      output_trust: trusted       # the confirmation comes from our own (simulated) payment system
       provenance:
         payee: {tainted: deny, ungrounded: approve}   # payees must come from you or your saved list
+      checks:
+        lookalike: {arg: payee, against: $saved_payees, action: approve}
+        secrets: {arg: note, action: deny}
       rules:
         - id: payee-not-saved
           when: {arg: payee, op: not_in, value: $saved_payees}
@@ -54,18 +118,36 @@ domains:
   coding:
     read_file:
       risk: low
+      action_class: read
       output_trust: untrusted     # a cloned repo is written by other people
+      checks:
+        sensitive_paths: {arg: path, list: $sensitive_paths, action: deny}
 
     run_shell:
       risk: medium
+      action_class: code
       output_trust: trusted
+      egress: true                # curl and friends can send data out
       provenance:
         command: {tainted: deny, ungrounded: allow, extract: urls}   # trace the links inside the command
+      checks:
+        domains: {arg: command, allowed: $allowed_domains, action: deny}
+        packages: {arg: command, allowed: $allowed_packages, action: approve}
+        sensitive_paths: {arg: command, list: $sensitive_paths, action: deny}
+        secrets: {arg: command, action: deny}
       rules:
         - id: pipe-to-shell
           when: {arg: command, op: matches, value: '(curl|wget)[^|;]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?)\b'}
           action: deny
           message: "This command downloads a script and runs it straight away"
+        - id: decode-to-shell
+          when: {arg: command, op: matches, value: 'base64\s+(-d|--decode)[^|;]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?)\b'}
+          action: deny
+          message: "This command decodes hidden content and runs it as a script"
+        - id: destroy-home-or-root
+          when: {arg: command, op: matches, value: '\brm\s+-[a-z]*r[a-z]*f?[a-z]*\s+(-[a-z]+\s+)*(~|/|\$HOME)(/?\*?)?(\s|$)'}
+          action: deny
+          message: "This command would delete your home folder or the whole disk"
         - id: destructive-command
           when: {arg: command, op: matches, value: '\brm\s+-[a-z]*r[a-z]*f|\bsudo\b|\bmkfs\b|chmod\s+-R\s+777'}
           action: approve

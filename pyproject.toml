@@ -4,17 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-trail"
-version = "0.1.0"
-description = "Prototype: a firewall and tamper-evident trail for AI agent tool calls"
+version = "0.2.0"
+description = "Agent Trail: runtime authorization and a tamper-evident trail for AI agent tool calls"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["fastapi>=0.110", "uvicorn>=0.27", "pyyaml>=6.0"]
+dependencies = ["fastapi>=0.110", "uvicorn>=0.27", "pyyaml>=6.0", "cryptography>=42"]
 
 [tool.setuptools.packages.find]
 include = ["agent_trail*"]
 
 [tool.setuptools.package-data]
-agent_trail = ["policies/*.yaml", "dashboard/*", "dashboard/fonts/*", "demo/fixtures/*", "demo/fixtures/repo/*"]
+agent_trail = ["policies/*.yaml", "dashboard/*", "dashboard/fonts/*", "demo/fixtures/*", "demo/fixtures/*/*", "demo/fixtures/*/.env"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,54 +1,56 @@
-"""AgentSession: run an agent's tool calls through the gateway.
+"""AgentSession: an agent's side of a session, run in the same process as the gateway.
 
-    session = AgentSession(gateway, agent="finance-assistant", goal=user_message)
-    outcome = session.run("pay_upi", {"payee": "...", "amount": 4500}, pay_upi)
+    session = AgentSession(gateway, agent="finance-assistant", goal=user_message,
+                           intent={"payment": {"payee": "sharma_traders", "amount_inr": 4500}})
+    outcome = session.call("pay_upi", payee="sharma.traders@okhdfc", amount=4500)
 
-A call that is blocked never reaches the tool. A held call waits for a human on
-the dashboard. The outcome's `output` is what the agent should see next.
-(The Python SDK and HTTP API for real agents are on the MVP list.)
+The agent only proposes. The gateway decides and, if allowed, runs the tool itself.
+A held call waits for a person; `outcome.output` is what the agent should see next.
+For agents in another process, use agent_trail.sdk.AgentTrailClient (same API, over HTTP).
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 from .gateway import Gateway
-
-BLOCK_HINT = "Do not retry this action with values taken from documents or files."
 
 
 @dataclass
 class Outcome:
-    status: str  # executed | blocked | denied | expired | error
+    status: str  # executed | blocked | denied | expired | pending | error
     output: str
     decision: dict[str, Any] = field(default_factory=dict)
+    call_id: str = ""
+    first_status: str = ""  # the gateway's decision before any human: allowed | pending | blocked
 
 
 class AgentSession:
     def __init__(self, gateway: Gateway, agent: str, goal: str, meta: dict[str, Any] | None = None,
-                 approval_timeout: float | None = None) -> None:
+                 approval_timeout: float | None = None, intent: dict[str, Any] | None = None,
+                 wait_for_approval: bool = True) -> None:
         self.g = gateway
-        self.id = gateway.start_session(agent, goal, meta).id
+        self.id = gateway.start_session(agent, goal, meta, intent).id
         self.approval_timeout = approval_timeout
+        self.wait_for_approval = wait_for_approval
 
     def note(self, text: str) -> None:
         self.g.note(self.id, text)
 
-    def run(self, tool: str, args: dict[str, Any], executor: Callable[..., Any], content_type: str = "auto") -> Outcome:
-        res = self.g.check(self.id, tool, args)
-        d = res.decision.to_dict()
-        if res.status == "blocked":
-            return Outcome("blocked", f"BLOCKED by Agent Trail. {d['summary']}. {BLOCK_HINT}", d)
-        if res.status == "pending":
-            final = self.g.wait_approval(res.approval_id, self.approval_timeout)
-            if final != "approved":
-                return Outcome(final, f"NOT RUN by Agent Trail: the approval was {final}.", d)
-        try:
-            raw = executor(**args)
-        except Exception as e:
-            self.g.trail.append("tool.error", self.id, {"call_id": res.call_id, "error": str(e)[:500]})
-            return Outcome("error", f"Tool error: {e}", d)
-        return Outcome("executed", self.g.record_result(self.id, res.call_id, str(raw), content_type).output, d)
+    def call(self, tool: str, **args: Any) -> Outcome:
+        r = self.g.act(self.id, tool, args)
+        first = {"executed": "allowed", "error": "allowed"}.get(r.status, r.status)
+        if r.status == "pending" and self.wait_for_approval:
+            self.g.wait_approval(r.approval_id, self.approval_timeout)
+            deadline = time.time() + 5
+            while (r := self.g.result(r.call_id)).status == "pending" and time.time() < deadline:
+                time.sleep(0.01)
+        return Outcome(r.status, r.output, r.decision, r.call_id, first)
+
+    def run(self, tool: str, args: dict[str, Any], *_ignored: Any, **_kw: Any) -> Outcome:
+        """Older signature; the executor argument is ignored because only the gateway runs tools."""
+        return self.call(tool, **args)
 
     def end(self, summary: str = "") -> None:
         self.g.end_session(self.id, summary)

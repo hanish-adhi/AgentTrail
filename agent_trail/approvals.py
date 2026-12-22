@@ -26,6 +26,7 @@ class Approval:
     resolved: float | None = None
     agent: str = ""
     goal: str = ""
+    args_sha256: str = ""   # the approval is bound to these exact arguments
     _cond: threading.Condition = field(default_factory=threading.Condition, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
@@ -33,7 +34,7 @@ class Approval:
             "id": self.id, "session_id": self.session_id, "call_id": self.call_id, "tool": self.tool,
             "args": self.args, "decision": self.decision, "created": self.created, "expires": self.expires,
             "status": self.status, "by": self.by, "resolved": self.resolved,
-            "agent": self.agent, "goal": self.goal,
+            "agent": self.agent, "goal": self.goal, "args_sha256": self.args_sha256,
             "seconds_left": max(0, round(self.expires - time.time())) if self.status == "pending" else 0,
         }
 
@@ -44,10 +45,10 @@ class ApprovalQueue:
         self._lock = threading.Lock()
 
     def create(self, session_id: str, call_id: str, tool: str, args: dict[str, Any], decision: dict[str, Any],
-               timeout_s: float, agent: str = "", goal: str = "") -> Approval:
+               timeout_s: float, agent: str = "", goal: str = "", args_sha256: str = "") -> Approval:
         now = time.time()
         a = Approval(f"apr{next(_ids)}", session_id, call_id, tool, args, decision, now, now + timeout_s,
-                     agent=agent, goal=goal)
+                     agent=agent, goal=goal, args_sha256=args_sha256)
         with self._lock:
             self._items[a.id] = a
         return a
