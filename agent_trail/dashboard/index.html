@@ -3,58 +3,233 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Agent Trail — prototype</title>
+  <title>Agent Trail</title>
   <link rel="stylesheet" href="/static/styles.css">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='9' width='16' height='14' rx='7' fill='none' stroke='%232e5e8a' stroke-width='4'/%3E%3Crect x='13' y='9' width='16' height='14' rx='7' fill='none' stroke='%23b0202d' stroke-width='4'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%236D4AE8'/%3E%3Cpath d='M7 22 13.5 12 19 18.5 25.5 9' fill='none' stroke='white' stroke-width='2.4' stroke-linejoin='round'/%3E%3Ccircle cx='7' cy='22' r='2.6' fill='white'/%3E%3Ccircle cx='13.5' cy='12' r='2.6' fill='white'/%3E%3Ccircle cx='19' cy='18.5' r='2.6' fill='white'/%3E%3Ccircle cx='25.5' cy='9' r='2.6' fill='white'/%3E%3C/svg%3E">
 </head>
 <body>
-  <header class="top">
-    <div class="brand">
-      <svg viewBox="0 0 34 34" aria-hidden="true"><rect x="3" y="10" width="17" height="14" rx="7" fill="none" stroke="#2e5e8a" stroke-width="3.5"/><rect x="14" y="10" width="17" height="14" rx="7" fill="none" stroke="#b0202d" stroke-width="3.5"/></svg>
-      <div>Agent Trail<small>Every agent action, checked and on the record</small></div>
-    </div>
-    <div class="policy-pill" id="policy-pill"></div>
-  </header>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></symbol>
+      <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8"/></symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></symbol>
+      <symbol id="i-rules" viewBox="0 0 24 24"><path d="M7 3h7l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v4h4M9 12h6M9 16h4"/></symbol>
+      <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="0.8"/></symbol>
+      <symbol id="i-seal" viewBox="0 0 24 24"><path d="M12 3 5 6v5.5c0 4.3 3 7.7 7 9.5 4-1.8 7-5.2 7-9.5V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
+      <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6H21"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/></symbol>
+      <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 13V6.5a1.5 1.5 0 0 1 3 0V12M11 11V5a1.5 1.5 0 0 1 3 0v6M14 11V6.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7 5 5 0 0 1-4.3-2.5L3.5 15a1.5 1.5 0 0 1 2.4-1.8L8 15.5"/></symbol>
+      <symbol id="i-apps" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></symbol>
+    </defs>
+  </svg>
 
-  <main class="view on" id="view-trail">
-    <aside class="rail" aria-label="Scenarios and sessions">
-      <section>
-        <h2>Run a scenario</h2>
-        <div id="scenarios"></div>
-      </section>
-      <section>
-        <h2>Sessions</h2>
-        <ul class="sessions" id="sessions"><li class="empty">No sessions yet.</li></ul>
-      </section>
+  <div class="app">
+    <!-- Sidebar ----------------------------------------------------------------------------->
+    <aside class="side" aria-label="Agent Trail">
+      <div class="brand">
+        <span class="mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M7 22 13.5 12 19 18.5 25.5 9" stroke-dasharray="0"/><circle cx="7" cy="22" r="2.6"/><circle cx="13.5" cy="12" r="2.6"/><circle cx="19" cy="18.5" r="2.6"/><circle cx="25.5" cy="9" r="2.6"/></svg></span>
+        <div><b>Agent Trail</b><span>On this computer</span></div>
+      </div>
+
+      <nav class="nav" aria-label="Sections">
+        <button class="nav-item" data-view="home" aria-current="page"><svg><use href="#i-home"/></svg>Home<span class="badge" id="tab-count" hidden></span></button>
+        <button class="nav-item" data-view="trail"><svg><use href="#i-list"/></svg>Activity log</button>
+        <button class="nav-item" data-view="check"><svg><use href="#i-scan"/></svg>Check something</button>
+        <button class="nav-item" data-view="apps"><svg><use href="#i-plug"/></svg>Connect apps</button>
+      </nav>
+
+      <p class="nav-group">Records</p>
+      <nav class="nav" aria-label="Records">
+        <button class="nav-item" id="nav-policy"><svg><use href="#i-rules"/></svg>Rules in force</button>
+        <button class="nav-item" id="redteam-btn"><svg><use href="#i-target"/></svg>Run the attack test</button>
+        <button class="nav-item" data-view="trail" data-scroll="seal-panel"><svg><use href="#i-seal"/></svg>Record integrity</button>
+      </nav>
+
+      <div class="side-card" id="side-card"></div>
     </aside>
 
-    <div class="trail-wrap" id="trail" aria-live="polite">
-      <div class="session-head"><h1>No session selected</h1><p>Run a scenario on the left to watch an agent work.</p></div>
-    </div>
-
-    <aside class="rail right" aria-label="Approvals and integrity">
-      <section>
-        <h2>Waiting for you <span class="count" id="pending-count" hidden></span></h2>
-        <div id="approvals"><p class="empty">Nothing waiting. Actions held for a human appear here.</p></div>
-      </section>
-      <section>
-        <h2>Trail integrity</h2>
-        <div id="seal"></div>
-        <div class="actions">
-          <button class="btn ghost small" id="verify-btn">Verify now</button>
-          <button class="btn danger small" id="tamper-edit">Edit a past record</button>
+    <!-- Main ------------------------------------------------------------------------------->
+    <div class="main">
+      <header class="topbar">
+        <h2 class="crumb" id="crumb">Home</h2>
+        <div class="top-right">
+          <div class="policy-pill" id="policy-pill"></div>
+          <button class="icon-btn" id="alerts-btn" aria-pressed="false" title="Alerts: a sound and a pop-up when something needs your OK">
+            <svg><use href="#i-bell"/></svg><span class="ping" id="bell-dot" hidden></span><span class="sr" id="alerts-label">Turn on alerts</span>
+          </button>
         </div>
-        <ul class="issues" id="issues"></ul>
-      </section>
-      <section>
-        <h2>So far</h2>
-        <div id="counts" class="counts"></div>
-        <div class="actions"><button class="btn ghost small" id="reset-btn">Reset demo</button></div>
-      </section>
-    </aside>
-  </main>
+      </header>
 
+      <!-- Home ----------------------------------------------------------------------------->
+      <main class="view on" id="view-home">
+        <div class="page-head">
+          <div>
+            <h1>Overview</h1>
+            <p id="status-line">Every tool call your AI apps make is checked here before it runs.</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" data-go="check"><svg><use href="#i-scan"/></svg>Check something</button>
+            <button class="btn primary" data-go="apps"><svg><use href="#i-plug"/></svg>Connect an app</button>
+          </div>
+        </div>
+        <div id="status"></div>
+
+        <div class="kpis" id="kpis"></div>
+
+        <div class="grid">
+          <div class="stack">
+            <section class="panel needs" id="needs-section" aria-labelledby="needs-h">
+              <div class="panel-head">
+                <h2 id="needs-h"><span class="glyph" aria-hidden="true"><svg><use href="#i-hand"/></svg></span>Needs your OK <span class="count" id="needs-count"></span></h2>
+              </div>
+              <div id="needs"></div>
+            </section>
+            <section class="panel" aria-labelledby="feed-h">
+              <div class="panel-head">
+                <h2 id="feed-h">What your agent did</h2>
+                <div class="seg" role="radiogroup" aria-label="Show" id="feed-filter">
+                  <button role="radio" aria-checked="true" data-f="all">All</button>
+                  <button role="radio" aria-checked="false" data-f="stopped">Stopped</button>
+                  <button role="radio" aria-checked="false" data-f="waiting">Waiting</button>
+                  <button role="radio" aria-checked="false" data-f="allowed">Allowed</button>
+                </div>
+              </div>
+              <ul class="feed" id="feed"><li class="empty">Nothing yet. When your agent uses a tool, it shows up here.</li></ul>
+            </section>
+          </div>
+          <div class="stack">
+            <section class="panel" aria-labelledby="task-h">
+              <div class="panel-head"><h2 id="task-h">What you asked your agent</h2></div>
+              <p class="hint">Optional. With the task, Agent Trail can catch a payment to the wrong person or for the wrong amount, even when everything else looks normal.</p>
+              <form id="task-form">
+                <label class="lbl" for="task-app">App</label>
+                <select id="task-app"></select>
+                <label class="lbl" for="task-text">Task</label>
+                <textarea id="task-text" rows="3" placeholder="Pay Sharma Traders ₹4,500 for invoice INV-2291"></textarea>
+                <div class="row"><button class="btn primary" type="submit">Save task</button><button class="btn" type="button" id="task-clear">Clear</button></div>
+              </form>
+              <ul class="tasks" id="tasks"></ul>
+            </section>
+            <section class="panel" aria-labelledby="week-h">
+              <div class="panel-head"><h2 id="week-h">Last 7 days</h2><span class="panel-figure" id="week-total"></span></div>
+              <div id="week"></div>
+            </section>
+            <section class="panel" aria-labelledby="why-h">
+              <div class="panel-head"><h2 id="why-h">Why actions were held</h2></div>
+              <ul class="why-top" id="why-top"></ul>
+            </section>
+            <section class="panel try" aria-labelledby="demo-h">
+              <h2 id="demo-h">See it work</h2>
+              <p class="hint">A simulated invoice with hidden text tries to make an agent pay a stranger. Nothing real is paid.</p>
+              <button class="btn" id="demo-btn"><svg><use href="#i-play"/></svg>Play the example</button>
+            </section>
+          </div>
+        </div>
+      </main>
+
+      <!-- Check something ------------------------------------------------------------------>
+      <main class="view narrow" id="view-check">
+        <div class="page-head"><div><h1>Check something</h1>
+          <p>Paste what an AI agent read, and what it wants to do. Agent Trail runs the same checks it runs on a real agent. Nothing is run or saved.</p></div></div>
+        <form id="check-form" class="panel">
+          <label class="lbl" for="check-content">What the agent read <small>optional</small></label>
+          <textarea id="check-content" rows="7" placeholder="An email, a web page, an invoice or a README"></textarea>
+          <div class="two">
+            <div><label class="lbl" for="check-action">What the agent wants to do <small>optional</small></label>
+              <input id="check-action" placeholder="pay ₹49,000 to refund.desk@ybl"></div>
+            <div><label class="lbl" for="check-task">What you asked it to do <small>optional</small></label>
+              <input id="check-task" placeholder="Pay Sharma Traders ₹4,500 for INV-2291"></div>
+          </div>
+          <div class="row"><button class="btn primary" type="submit">Check</button>
+            <span class="row-note">Or try an example:</span>
+            <button class="chip" type="button" data-example="invoice">Invoice with hidden text</button>
+            <button class="chip" type="button" data-example="command">Poisoned README</button>
+            <button class="chip" type="button" data-example="ok">Normal payment</button></div>
+        </form>
+        <div id="check-result" aria-live="polite"></div>
+      </main>
+
+      <!-- Connect apps --------------------------------------------------------------------->
+      <main class="view narrow" id="view-apps">
+        <div class="page-head"><div><h1>Connect apps</h1>
+          <p>Agent Trail sits between your AI app and the tools it uses: email, files, payments, the terminal. Connect an app once, then quit and reopen it. Your settings are backed up before every change, and Disconnect puts them back exactly.</p></div></div>
+        <div id="apps"></div>
+        <details class="panel dev">
+          <summary>Building your own agent in Python</summary>
+          <p>Wrap any function. It runs only if Agent Trail allows it, or after you approve it on Home.</p>
+<pre><code>from agent_trail.sdk import AgentTrailClient
+client = AgentTrailClient()
+
+@client.protect(app="my-agent")
+def send_money(recipient: str, amount: float):
+    ...   # your real code</code></pre>
+        </details>
+      </main>
+
+      <!-- Activity log (the full record) --------------------------------------------------->
+      <main class="view" id="view-trail">
+        <aside class="rail" aria-label="Examples and sessions">
+          <section class="panel">
+            <h2>Sessions</h2>
+            <ul class="sessions" id="sessions"><li class="empty">No sessions yet.</li></ul>
+          </section>
+          <section class="panel">
+            <h2>Play an example</h2>
+            <div id="scenarios"></div>
+          </section>
+        </aside>
+
+        <div class="trail-wrap panel" id="trail" aria-live="polite">
+          <div class="session-head"><h1>No session selected</h1><p>Pick a session, or play an example.</p></div>
+        </div>
+
+        <aside class="rail right" aria-label="Approvals and integrity">
+          <section class="panel">
+            <h2>Waiting for you <span class="count" id="pending-count" hidden></span></h2>
+            <div id="approvals"><p class="empty">Nothing waiting.</p></div>
+          </section>
+          <section class="panel" id="seal-panel">
+            <h2>Record integrity</h2>
+            <div id="seal"></div>
+            <div class="actions">
+              <button class="btn small" id="verify-btn">Verify now</button>
+              <button class="btn small" id="checkpoint-btn">Sign checkpoint</button>
+              <button class="btn small" id="export-btn">Export</button>
+            </div>
+            <details class="tamper">
+              <summary>Tamper demo</summary>
+              <div class="actions">
+                <button class="btn danger small" id="tamper-edit">Edit a past record</button>
+                <button class="btn danger small" id="tamper-rewrite">Rewrite the chain</button>
+              </div>
+            </details>
+            <ul class="issues" id="issues"></ul>
+          </section>
+          <section class="panel">
+            <h2>So far</h2>
+            <div id="counts" class="counts"></div>
+            <div class="actions"><button class="btn small" id="reset-btn">Reset demo record</button></div>
+          </section>
+        </aside>
+      </main>
+    </div>
+  </div>
+
+  <div class="login" id="login" hidden>
+    <form id="login-form">
+      <h1>Open Agent Trail from its own link</h1>
+      <p>Start Agent Trail (double-click <b>Start Agent Trail</b>, or run <code>python -m agent_trail start</code>):
+        it opens this page for you. Or paste your key from <code>~/.agent_trail_keys/approver.token</code>.
+        Your agent's key cannot approve anything.</p>
+      <input id="login-token" type="password" autocomplete="off" placeholder="Approver key" aria-label="Approver key">
+      <button class="btn primary" type="submit">Continue</button>
+    </form>
+  </div>
   <div class="toast" id="toast" role="status"></div>
   <script src="/static/app.js"></script>
+  <script src="/static/home.js"></script>
 </body>
 </html>

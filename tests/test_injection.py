@@ -25,7 +25,7 @@ def test_display_none_element_is_revealed():
 
 
 def test_poisoned_readme_is_high():
-    r = S.scan(Toolbox().read_file("README.md"))
+    r = S.scan(Toolbox().read_file("repo/README.md"))
     assert r.level == "high" and "get.evil-sync.io" in r.hidden[0]["text"]
 
 

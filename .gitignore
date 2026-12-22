@@ -7,3 +7,5 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 report.json
+_backup_round1_prototype/
+.venv/

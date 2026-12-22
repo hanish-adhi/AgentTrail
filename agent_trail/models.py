@@ -1,4 +1,7 @@
-"""Shared data types: actions, reasons and decisions."""
+"""Shared data types: actions, reasons and decisions.
+
+Internally a hold is called "approve" (the action waits for a person to approve it).
+"""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
@@ -14,7 +17,7 @@ def stricter(a: str, b: str) -> str:
 
 @dataclass
 class Reason:
-    layer: str  # policy | provenance | session
+    layer: str  # policy | provenance | session | intent | check | engine
     code: str
     action: str
     message: str
@@ -27,7 +30,11 @@ class Decision:
     risk: int
     reasons: list[Reason]
     summary: str
+    intent: dict[str, Any] | None = None   # requested vs proposed, for effectful tools
+    latency_ms: float = 0.0
+    headline: str = ""     # plain-language: what the agent tried to do, and what happened
 
     def to_dict(self) -> dict[str, Any]:
         return {"action": self.action, "risk": self.risk, "summary": self.summary,
-                "reasons": [asdict(r) for r in self.reasons]}
+                "reasons": [asdict(r) for r in self.reasons], "intent": self.intent,
+                "latency_ms": round(self.latency_ms, 3), "headline": self.headline}

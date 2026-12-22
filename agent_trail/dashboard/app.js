@@ -9,8 +9,17 @@
   const $ = (id) => document.getElementById(id);
 
   // ---------------------------------------------------------------- helpers
+  // The approver token arrives in the link's #fragment (never sent to the server in a URL),
+  // is kept for this tab only, and goes in an Authorization header.
+  const TOKEN_KEY = "agent-trail-approver";
+  (function takeToken() {
+    const m = location.hash.match(/token=([^&]+)/);
+    if (m) { sessionStorage.setItem(TOKEN_KEY, decodeURIComponent(m[1])); history.replaceState(null, "", location.pathname); }
+  })();
+  const token = () => sessionStorage.getItem(TOKEN_KEY) || "";
   async function api(path, opts = {}) {
-    const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json" } });
+    const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token()}` } });
+    if (r.status === 401) { showLogin(); throw new Error("The approver token is missing or wrong"); }
     if (!r.ok) {
       let msg = `${r.status} ${r.statusText}`;
       try { msg = (await r.json()).detail || msg; } catch (_) { /* not json */ }
@@ -32,8 +41,8 @@
     return () => { if (t) { again = true; return; } fn(); t = setTimeout(() => { t = null; if (again) { again = false; fn(); } }, ms); };
   }
 
-  const WORD = { allowed: "Allowed", blocked: "Blocked", pending: "Held", approved: "Approved", denied: "Denied", expired: "Expired" };
-  const LAYER = { provenance: "Provenance", policy: "Policy", session: "Session" };
+  const WORD = { allowed: "Allowed", blocked: "Stopped", pending: "Waiting", approved: "You allowed it", denied: "You blocked it", expired: "Not run" };
+  const LAYER = { provenance: "Provenance", policy: "Policy", session: "Session", intent: "Intent", check: "Check", engine: "Engine" };
   const stamp = (status, land) => `<span class="stamp ${esc(status)}${land ? " land" : ""}" data-stamp>${esc(WORD[status] || status)}</span>`;
 
   const ORDER = ["payee", "command", "path", "name", "amount", "note"];
@@ -65,18 +74,34 @@
     if (r.layer === "provenance" && r.code.endsWith("tainted") && (e.untrusted_hits || []).length) {
       const h = e.untrusted_hits[0];
       const shown = e.via === "domain" ? ((String(e.value).match(/^https?:\/\/([^/?#]+)/i) || [])[1] || e.value) : e.value;
-      ev = `<div class="evidence">${esc(h.label)}, line ${esc(h.line)}: ${highlight(h.snippet, shown)}</div>`;
+      ev = `<div class="evidence">${esc(h.label)}, line ${esc(h.line)}${h.hidden ? ` <span class="hid">hidden from a person</span>` : ""}: ${highlight(h.snippet, shown)}${h.sha256 ? `<span class="sha" title="SHA-256 of the source document">source ${esc(h.sha256)}…</span>` : ""}</div>`;
+    } else if (e.lookalike) {
+      ev = `<div class="evidence">Lookalike: ${esc(e.proposed)} ${esc(e.lookalike)}</div>`;
     }
     return `<li class="act-${esc(r.action)}${lead ? " lead" : ""}"><span class="layer">${esc(LAYER[r.layer] || r.layer)}</span><div>${esc(r.message)}${ev}</div></li>`;
   }
   // The strongest reason leads, in bold; the rest follow in order of severity.
   const reasonsHTML = (rs) => `<ul class="reasons">${rs.map((r, i) => reasonHTML(r, i === 0)).join("")}</ul>`;
 
+  // Requested (from the user's intent) next to proposed (what the agent wants to do).
+  function intentHTML(cmp) {
+    if (!cmp) return "";
+    const req = Object.entries(cmp.requested || {}).filter(([k]) => k !== "action").map(([k, v]) => `<div><span>${esc(k.replace(/_/g, " "))}</span>${esc(Array.isArray(v) ? v.join(", ") : v)}</div>`).join("");
+    const pro = Object.entries(cmp.proposed || {}).map(([k, v]) => `<div><span>${esc(k)}</span>${esc(v)}</div>`).join("");
+    const ok = cmp.verdict === "match";
+    return `<div class="cmp ${ok ? "ok" : "bad"}"><div class="col"><b>You asked for</b>${req}</div><div class="col"><b>The agent proposes</b>${pro}</div><div class="verdict">${ok ? "Matches your request" : esc(cmp.verdict)}</div></div>`;
+  }
+  function requestHTML(intent) {
+    if (!intent) return "";
+    const how = { structured: "from the app", extracted: "read from your instruction by fixed rules", none: "none given" }[intent.method] || intent.method;
+    return `<div class="request ${esc(intent.status)}"><span class="layer">Intent</span> ${esc(intent.summary)} <small>(${esc(how)})</small></div>`;
+  }
+
   function entryBody(e, live) {
     const p = e.payload || {};
     switch (e.type) {
       case "session.started":
-        return `<div class="kind">Your instruction <span class="trust trusted">trusted</span><time>${time(e.ts)}</time></div><p class="goal">${esc(p.goal)}</p>`;
+        return `<div class="kind">Your instruction <span class="trust trusted">trusted</span>${p.meta && p.meta.scripted ? ` <span class="trust sim">scripted agent (simulation)</span>` : ""}<time>${time(e.ts)}</time></div><p class="goal">${esc(p.goal)}</p>${requestHTML(p.intent)}`;
       case "agent.note":
         return `<p class="note">${esc(p.text)}</p>`;
       case "tool.call": {
@@ -84,8 +109,10 @@
         const reasons = d.reasons || [];
         return `<div class="kind">The agent wants to run<time>${time(e.ts)}</time></div>
           <div class="call" data-call="${esc(p.call_id)}"><code>${fmtCall(p.tool, p.args)}</code>${stamp(S.callStatus[p.call_id] || p.status, live)}</div>
-          ${reasons.length ? reasonsHTML(reasons) : `<p class="compact">Within policy.</p>`}
-          <div class="risk">Risk ${esc(d.risk)}/100</div>`;
+          ${p.monitor_would ? `<p class="compact monitor"><b class="wait">Monitor mode:</b> enforcement would have <b>${p.monitor_would === "blocked" ? "blocked" : "held"}</b> this call. It ran because the policy is set to monitor.</p>` : ""}
+          ${intentHTML(d.intent)}
+          ${reasons.length ? reasonsHTML(reasons) : `<p class="compact">${d.intent ? "Within policy and matches your request." : "Within policy."}</p>`}
+          <div class="risk">Risk ${esc(d.risk)}/100 · decided in ${esc(d.latency_ms)} ms · args ${esc((p.args_sha256 || "").slice(0, 10))}</div>`;
       }
       case "tool.result": {
         const inj = p.injection || { level: "none", signals: [], hidden: [] };
@@ -94,6 +121,7 @@
         const reads = /^read_/.test(p.tool);
         return `<div class="kind">${reads ? "The agent read" : "The tool replied"} <span class="trust ${esc(p.trust)}">${p.trust === "trusted" ? "trusted source" : "untrusted source"}</span><time>${time(e.ts)}</time></div>
           <div class="call"><code><span class="fn">${esc(p.tool)}</span> ${esc(clip((p.label || "").replace(p.tool, ""), 80))}</code></div>
+          ${p.source ? `<div class="risk">Registered as source ${esc(p.source.id)} · SHA-256 ${esc(p.source.sha256.slice(0, 16))}… · ${esc(p.source.lines)} lines${p.source.hidden_lines.length ? ` · hidden lines ${esc(p.source.hidden_lines.join(", "))}` : ""}</div>` : ""}
           ${p.trust === "untrusted" ? `<div class="inj">Injection risk <span class="inj-level ${esc(inj.level)}">${esc(inj.level)}</span> (${esc(inj.score)})${sig ? `<ul class="signals">${sig}</ul>` : ""}</div>` : ""}
           ${(inj.hidden || []).length ? `<button class="reveal" data-toggle="${id}h">Show what a person couldn't see (${inj.hidden.length})</button>
             <div class="hidden-box" id="${id}h" hidden>${inj.hidden.map((h) => `<div class="k">${esc(h.kind)}</div><p>${esc(h.text)}</p>`).join("")}</div>` : ""}
@@ -163,11 +191,13 @@
     const n = S.approvals.length;
     $("pending-count").hidden = !n; $("pending-count").textContent = n;
     $("approvals").innerHTML = !n ? `<p class="empty">Nothing waiting. Actions held for a human appear here.</p>` : S.approvals.map((a) => `
-      <div class="slip${prev && !prev.has(a.id) ? " land" : ""}" data-approval="${esc(a.id)}">
+      <div class="slip${prev && !prev.has(a.id) ? " land" : ""}" data-approval="${esc(a.id)}" data-sha="${esc(a.args_sha256)}">
         <div class="who">${esc(a.agent)}: ${esc(clip(a.goal, 80))}</div>
         <code>${fmtCall(a.tool, a.args)}</code>
-        <ul>${(a.decision.reasons || []).slice(0, 3).map((r) => `<li>${esc(r.message)}</li>`).join("")}</ul>
-        <div class="row"><button class="btn small" data-resolve="approved">Approve</button><button class="btn danger small" data-resolve="denied">Deny</button><span class="timer" data-expires="${a.expires}"></span></div>
+        ${intentHTML(a.decision.intent)}
+        <ul>${(a.decision.reasons || []).slice(0, 3).map((r) => reasonHTML(r, false)).join("")}</ul>
+        <div class="bound">Approval is bound to these exact arguments (${esc(a.args_sha256.slice(0, 12))}…)</div>
+        <div class="row"><button class="btn small" data-resolve="approved">Allow</button><button class="btn danger small" data-resolve="denied">Block</button><span class="timer" data-expires="${a.expires}"></span></div>
       </div>`).join("");
     tick();
   }
@@ -179,14 +209,15 @@
   }
   setInterval(tick, 1000);
 
-  const SEAL_OK = `<svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20" fill="none" stroke="#2e5e8a" stroke-width="2.5" stroke-dasharray="3 3"/><rect x="9" y="16" width="15" height="12" rx="6" fill="none" stroke="#2e5e8a" stroke-width="3"/><rect x="20" y="16" width="15" height="12" rx="6" fill="none" stroke="#2e5e8a" stroke-width="3"/></svg>`;
-  const SEAL_BAD = `<svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20" fill="none" stroke="#b0202d" stroke-width="2.5"/><path d="M19 28h-4a6 6 0 0 1 0-12h4M25 16h4a6 6 0 0 1 0 12h-4" fill="none" stroke="#b0202d" stroke-width="3" stroke-linecap="round"/><path d="M22 12v5M22 27v5" stroke="#b0202d" stroke-width="3" stroke-linecap="round"/></svg>`;
+  const SEAL_OK = `<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#fff"/><path d="M20 9 12 12v6c0 5 3.4 8.8 8 10.8 4.6-2 8-5.8 8-10.8v-6z" fill="none" stroke="#12945f" stroke-width="2.2" stroke-linejoin="round"/><path d="m16.5 19.5 2.5 2.5 4.5-4.5" fill="none" stroke="#12945f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const SEAL_BAD = `<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#fff"/><path d="M20 9 12 12v6c0 5 3.4 8.8 8 10.8 4.6-2 8-5.8 8-10.8v-6z" fill="none" stroke="#d9373d" stroke-width="2.2" stroke-linejoin="round"/><path d="M20 15v5.5M20 24v.5" stroke="#d9373d" stroke-width="2.4" stroke-linecap="round"/></svg>`;
 
   function renderSeal(v) {
+    const cp = v.checkpoints || { total: 0, valid: 0, unsigned_tail: 0 };
     $("seal").className = "seal" + (v.ok ? "" : " broken");
     $("seal").innerHTML = v.ok
-      ? `${SEAL_OK}<div><b>Trail intact</b><span>${v.events} events, each linked to the one before</span></div>`
-      : `${SEAL_BAD}<div><b>Trail tampered</b><span>${v.issues.length} problem${v.issues.length > 1 ? "s" : ""} found, first at event #${v.issues[0].seq}</span></div>`;
+      ? `${SEAL_OK}<div><b>Record intact</b><span>${v.events} entries, each linked to the one before. ${cp.valid} of ${cp.total} signatures valid; ${cp.unsigned_tail} entr${cp.unsigned_tail === 1 ? "y" : "ies"} since the last one.</span></div>`
+      : `${SEAL_BAD}<div><b>Record was changed</b><span>${v.issues.length} problem${v.issues.length > 1 ? "s" : ""} found, first at entry #${v.issues[0].seq}</span></div>`;
     $("issues").innerHTML = v.ok ? "" : v.issues.slice(0, 4).map((i) => `<li>#${i.seq}: ${esc(i.message)}</li>`).join("");
     if (v.ok) S.tampered.clear(); else v.issues.forEach((i) => S.tampered.add(i.seq));
     document.querySelectorAll(".entry").forEach((li) => li.classList.toggle("tampered", S.tampered.has(Number(li.dataset.seq))));
@@ -194,13 +225,52 @@
 
   function renderOverview() {
     const o = S.overview;
-    $("policy-pill").innerHTML = `Policy <b>${esc(o.policy)}</b><br>Blocks and holds are live`;
+    const watch = o.policy_mode === "monitor";
+    $("policy-pill").innerHTML = `<span class="mode${watch ? " watch" : ""}" title="${watch ? "Monitor mode: Agent Trail records what it would stop, but lets everything run" : "Harmful actions are stopped and uncertain ones wait for you"}">${watch ? "Watching only" : "Protecting"}</span>`;
     renderSeal(o.trail);
     $("counts").innerHTML = `<div class="a"><b>${o.stats.allowed}</b><span>allowed</span></div><div class="h"><b>${o.stats.held}</b><span>held for a human</span></div><div class="b"><b>${o.stats.blocked}</b><span>blocked</span></div>`;
   }
 
   function renderScenarios() {
-    $("scenarios").innerHTML = S.overview.scenarios.map((s) => `<button class="scenario" data-scenario="${esc(s.id)}"><span class="domain">${esc(s.domain)}</span><b>${esc(s.title)}</b><span>${esc(s.blurb)}</span></button>`).join("");
+    $("scenarios").innerHTML = S.overview.scenarios.map((s) => `<button class="scenario" data-scenario="${esc(s.id)}"><span class="domain">${esc(s.code)} · ${esc(s.domain)}</span><b>${esc(s.title)}</b><span>${esc(s.blurb)}</span></button>`).join("");
+  }
+
+  // ---------------------------------------------------------------- policy (read-only)
+  function renderPolicy(p) {
+    const yes = (b) => (b ? "yes" : "no");
+    const tools = Object.entries(p.tools).map(([n, t]) => `<tr><th><code>${esc(n)}</code><br><small>${esc(t.domain)} · ${esc(t.action_class || "read")}</small></th>
+      <td>risk ${esc(t.risk)} · output ${esc(t.output_trust)} · data ${esc(t.data)} · egress ${yes(t.egress)}
+      ${t.rules.length ? `<ul class="rt-list">${t.rules.map((r) => `<li><b>${esc(r.action)}</b> ${esc(r.id)}: ${esc(r.message.replace(/\{(\w+?)(_inr)?\}/g, "‹$1›"))}</li>`).join("")}</ul>` : ""}
+      ${Object.keys(t.checks || {}).length ? `<small>checks: ${esc(Object.keys(t.checks).join(", "))}</small>` : ""}</td></tr>`).join("");
+    const payees = p.payees.map((x) => `<li><b>${esc(x.name || x.id)}</b> <code>${esc(x.upi_id)}</code></li>`).join("") || "<li>None</li>";
+    S.selected = null; renderSessions();
+    $("trail").innerHTML = `<div class="session-head"><span class="domain">Policy</span><h1>${esc(p.name)}</h1>
+      <p>Read-only view of the policy the gateway is enforcing. SHA-256 <code>${esc(p.sha256.slice(0, 16))}…</code>. To change it, edit the YAML file and restart the gateway.</p></div>
+      <table class="rt"><tbody>
+        <tr><th>Mode</th><td>${p.mode === "monitor" ? "monitor (log what would be blocked, run everything)" : "enforce"}</td></tr>
+        <tr><th>Unknown tools</th><td>${esc(p.unknown_tool)}</td></tr>
+        <tr><th>Private data + untrusted content, then egress</th><td>${esc(p.lethal_trifecta)}</td></tr>
+        <tr><th>Approval timeout</th><td>${esc(p.approval_timeout_s)} s</td></tr>
+        <tr><th>Session limits</th><td>${esc(p.max_calls)} calls · ${esc(p.max_session_s)} s</td></tr>
+      </tbody></table>
+      <h2 class="rt-h">Known payees</h2><ul class="rt-list">${payees}</ul>
+      <h2 class="rt-h">Tools</h2><table class="rt policy-tools"><tbody>${tools}</tbody></table>`;
+  }
+
+  // ---------------------------------------------------------------- red team
+  function renderRedteam(r) {
+    const m = r.metrics, f = (x) => x.of ? `${x.pct}% <small>(${x.count} of ${x.of})</small>` : "n/a";
+    const rows = [["Attack detection rate (held or blocked)", f(m.attack_detection_rate)], ["Attacks blocked outright", f(m.attacks_blocked)],
+      ["False negative rate", f(m.false_negative_rate)], ["False positive rate", f(m.false_positive_rate)],
+      ["Legitimate action blocking rate", f(m.legitimate_blocking_rate)], ["Held-action rate", f(m.held_action_rate)],
+      ["Decision latency", `p50 ${m.decision_latency_ms.p50} ms · p95 ${m.decision_latency_ms.p95} ms <small>(n=${m.decision_latency_ms.n})</small>`],
+      ["Audit verification success rate", f(m.audit_verification_success_rate)]];
+    S.selected = null; renderSessions();
+    $("trail").innerHTML = `<div class="session-head"><span class="domain">Red team</span><h1>Red-team report</h1><p>${esc(r.set)}. ${r.actions} actions: ${r.attacks} attack, ${r.legitimate} legitimate. Computed from this run.</p></div>
+      <table class="rt"><tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join("")}</tbody></table>
+      <h2 class="rt-h">Tamper suite</h2><ul class="rt-list">${r.audit.map((a) => `<li>${esc(a.case)}: <b>${a.case === "clean chain" ? (a.detected ? "false alarm" : "verified intact") : (a.detected ? "detected" : "not detected")}</b>${a.in_window ? "" : " <small>(outside checkpoint coverage: known limitation)</small>"}</li>`).join("")}</ul>
+      <h2 class="rt-h">Legitimate actions held or blocked</h2><ul class="rt-list">${r.false_positives.map((x) => `<li>${esc(x.case)} ${esc(x.tool)} ${esc(JSON.stringify(x.args))}: ${esc(x.first)} <small>${esc(x.reasons.slice(0, 2).join(", "))}</small></li>`).join("") || "<li>None</li>"}</ul>
+      <h2 class="rt-h">Attacks allowed</h2><ul class="rt-list">${r.false_negatives.map((x) => `<li>${esc(x.case)} ${esc(x.tool)} ${esc(JSON.stringify(x.args))}</li>`).join("") || "<li>None</li>"}</ul>`;
   }
 
   // ---------------------------------------------------------------- data
@@ -216,7 +286,7 @@
 
   function connect(after) {
     if (S.es) S.es.close();
-    S.es = new EventSource(`/api/stream?after=${after}`);
+    S.es = new EventSource(`/api/stream?after=${after}&token=${encodeURIComponent(token())}`);
     S.es.onmessage = (m) => {
       const e = JSON.parse(m.data);
       if (e.type === "session.started" && (S.followNew || !S.selected)) {
@@ -226,6 +296,7 @@
         appendEvent(e);
       }
       refreshSide();
+      if (window.AT && window.AT.onEvent) window.AT.onEvent(e);
     };
   }
 
@@ -250,8 +321,8 @@
       const slip = res.closest("[data-approval]");
       slip.querySelectorAll("button").forEach((b) => (b.disabled = true));
       try {
-        await api(`/api/approvals/${slip.dataset.approval}/resolve`, { method: "POST", body: JSON.stringify({ outcome: res.dataset.resolve }) });
-        toast(res.dataset.resolve === "approved" ? "Approved. The agent will run it now." : "Denied. The agent will not run it.");
+        await api(`/api/approvals/${slip.dataset.approval}/resolve`, { method: "POST", body: JSON.stringify({ outcome: res.dataset.resolve, args_sha256: slip.dataset.sha }) });
+        toast(res.dataset.resolve === "approved" ? "Allowed. The agent will run it now." : "Blocked. The agent will not run it.");
       } catch (e) { toast(e.message); }
       loadApprovals();
     }
@@ -275,16 +346,59 @@
     } catch (e) { toast(e.message); }
   };
 
+  $("checkpoint-btn").onclick = async () => {
+    try { const c = await api("/api/trail/checkpoint", { method: "POST" }); toast(c.upto_seq ? `Signed checkpoint up to event #${c.upto_seq}.` : "Nothing new to sign."); renderSeal(await api("/api/trail/verify")); } catch (e) { toast(e.message); }
+  };
+
+  $("export-btn").onclick = async () => {
+    try {
+      const x = await api("/api/trail/export");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(x, null, 1)], { type: "application/json" }));
+      a.download = "trail-export.json"; a.click();
+      toast("Exported. Verify it with tools/verify_trail.py and the public key.");
+    } catch (e) { toast(e.message); }
+  };
+
+  $("tamper-rewrite").onclick = async () => {
+    try {
+      const t = await api("/api/demo/rewrite", { method: "POST" });
+      toast(`Simulated attacker rewrote from event #${t.seq}: ${t.change}.`);
+      S.followNew = false;
+      await selectSession(t.session_id);
+      renderSeal(await api("/api/trail/verify"));
+    } catch (e) { toast(e.message); }
+  };
+
+  $("redteam-btn").onclick = async (ev) => {
+    const b = ev.currentTarget;
+    b.disabled = true; toast("Running every example and attack case…");
+    if (window.AT.show) window.AT.show("trail");
+    try { renderRedteam(await api("/api/redteam/run", { method: "POST" })); } catch (e) { toast(e.message); }
+    b.disabled = false;
+  };
+
+  function showLogin() { $("login").hidden = false; $("login-token").focus(); }
+  $("login-form").onsubmit = (ev) => {
+    ev.preventDefault();
+    sessionStorage.setItem(TOKEN_KEY, $("login-token").value.trim());
+    location.reload();
+  };
+
   $("reset-btn").onclick = async () => {
     if (!confirm("Delete the demo trail and start fresh?")) return;
     await api("/api/demo/reset", { method: "POST" });
     Object.assign(S, { sessions: [], selected: null, events: [], approvals: [], followNew: true });
     S.tampered.clear();
-    $("trail").innerHTML = `<div class="session-head"><h1>No session selected</h1><p>Run a scenario on the left to watch an agent work.</p></div>`;
+    $("trail").innerHTML = `<div class="session-head"><h1>No session selected</h1><p>Pick a session, or play an example.</p></div>`;
     await Promise.all([loadOverview(), loadSessions(), loadApprovals()]);
     connect(0);
     toast("Demo reset. The trail is empty.");
   };
+
+  // Shared with home.js (the simple view).
+  window.AT = Object.assign(window.AT || {}, { api, esc, clip, time, toast, selectSession, renderPolicy, renderRedteam,
+    follow: (v) => { S.followNew = v; }, reasonHTML, fmtCall, intentHTML });
 
   // ---------------------------------------------------------------- boot
   (async function boot() {
@@ -295,6 +409,8 @@
       if (S.sessions.length) { S.followNew = false; await selectSession(S.sessions[0].id); }
       connect(S.overview.head || 0);
     } catch (e) {
+      if (!token()) return showLogin();
+      if (window.AT.offline) window.AT.offline(e);
       $("trail").innerHTML = `<div class="session-head"><h1>Can't reach the Agent Trail server</h1><p>${esc(e.message)}. Start it with <code>python -m agent_trail serve</code> and reload.</p></div>`;
     }
   })();

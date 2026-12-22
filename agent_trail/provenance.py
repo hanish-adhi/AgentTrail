@@ -14,11 +14,14 @@ inside the text are traced instead of the whole string.
 """
 from __future__ import annotations
 
+import hashlib
 import itertools
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from .text import as_number, clip, contains_token, domain_of, extract_numbers, extract_urls, normalize
+from .values import extract_amounts_paise, extract_upi_ids
 
 _ids = itertools.count(1)
 
@@ -30,11 +33,45 @@ class Source:
     label: str
     trust: str  # trusted | untrusted
     text: str
+    hidden_lines: set[int] = field(default_factory=set)  # 1-based lines a person would not see
 
     def __post_init__(self):
+        self.sha256 = hashlib.sha256(self.text.encode("utf-8")).hexdigest()
         self._lines = self.text.splitlines() or [self.text]
         self._norm = [normalize(line) for line in self._lines]
         self._nums = [extract_numbers(line) for line in self._lines]
+
+    def values(self) -> list[dict[str, Any]]:
+        """Typed values found in this source, with their line numbers."""
+        out = []
+        for i, line in enumerate(self._lines, 1):
+            for v in extract_upi_ids(line):
+                out.append({"type": "upi_id", "value": v, "line": i, "hidden": i in self.hidden_lines})
+            for v in extract_amounts_paise(line):
+                out.append({"type": "amount_paise", "value": v, "line": i, "hidden": i in self.hidden_lines})
+            for v in extract_urls(line):
+                out.append({"type": "url", "value": v, "line": i, "hidden": i in self.hidden_lines})
+        return out
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "kind": self.kind, "label": self.label, "trust": self.trust, "sha256": self.sha256,
+                "lines": len(self._lines), "hidden_lines": sorted(self.hidden_lines), "values": self.values()[:50]}
+
+
+def hidden_lines_of(text: str, hidden_passages: list[str]) -> set[int]:
+    """Lines of `text` that sit inside an HTML comment or carry a hidden passage."""
+    out: set[int] = set()
+    for m in re.finditer(r"<!--.*?-->", text, re.S):
+        first = text.count("\n", 0, m.start()) + 1
+        last = text.count("\n", 0, m.end()) + 1
+        out.update(range(first, last + 1))
+    lines = [normalize(l) for l in text.splitlines()]
+    for passage in hidden_passages:
+        key = normalize(passage)[:30]
+        if len(key) < 8:
+            continue
+        out.update(i for i, l in enumerate(lines, 1) if key in l)
+    return out
 
 
 @dataclass
@@ -43,6 +80,9 @@ class Hit:
     trust: str
     line: int
     snippet: str
+    source_id: str = ""
+    sha256: str = ""
+    hidden: bool = False
 
 
 @dataclass
@@ -65,7 +105,8 @@ class Trace:
                 "link": f"The link '{clip(self.value, 60)}' in this {self.arg}"}[self.via]
         if self.status == "tainted":
             h = self.untrusted_hits[0]
-            return f"{what} first appeared in untrusted content ({h.label}, line {h.line}); it is not in your instruction or any trusted list"
+            where = f"{h.label}, line {h.line}" + (", hidden from a person reading it" if h.hidden else "")
+            return f"{what} first appeared in untrusted content ({where}); it is not in your instruction or any trusted list"
         if self.status == "ungrounded":
             return f"{what} does not appear in your instruction or anything the agent read"
         if self.status == "grounded":
@@ -77,8 +118,8 @@ class Provenance:
     def __init__(self) -> None:
         self.sources: list[Source] = []
 
-    def add_source(self, kind: str, label: str, trust: str, text: str) -> Source:
-        src = Source(f"src{next(_ids)}", kind, label, trust, text or "")
+    def add_source(self, kind: str, label: str, trust: str, text: str, hidden_lines: set[int] | None = None) -> Source:
+        src = Source(f"src{next(_ids)}", kind, label, trust, text or "", set(hidden_lines or ()))
         self.sources.append(src)
         return src
 
@@ -89,7 +130,8 @@ class Provenance:
         for src in self.sources:
             for i, line in enumerate(src._norm):
                 if (num in src._nums[i]) if num is not None else contains_token(line, needle):
-                    hit = Hit(src.label, src.trust, i + 1, clip(src._lines[i].strip(), 200))
+                    hit = Hit(src.label, src.trust, i + 1, clip(src._lines[i].strip(), 200), src.id, src.sha256[:16],
+                              (i + 1) in src.hidden_lines)
                     (trusted if src.trust == "trusted" else untrusted).append(hit)
                     break
         return trusted, untrusted

@@ -26,8 +26,16 @@ def test_shell_rules():
     assert codes("run_shell", {"command": "pytest -q"}) == {}
 
 
-def test_unknown_tool_is_held():
-    assert codes("transfer_crypto", {}) == {"unknown-tool": "approve"}
+def test_unknown_tool_is_inspected_by_default_or_blocked_when_configured():
+    assert codes("transfer_crypto", {}) == {}          # the gateway inspects it (universal.py)
+    strict = Policy.from_text("defaults: {unknown_tool: deny}")
+    assert {r.code: r.action for r in strict.evaluate_rules("transfer_crypto", {})} == {"unknown-tool": "deny"}
+    with pytest.raises(PolicyError):
+        Policy.from_text("defaults: {unknown_tool: maybe}")
+    with pytest.raises(PolicyError):
+        Policy.from_text("universal: {money: sometimes}")
+    with pytest.raises(PolicyError):
+        Policy.from_text("universal: {moneyy: approve}")
 
 
 def test_validation_errors():
@@ -35,3 +43,19 @@ def test_validation_errors():
         Policy.from_text("domains: {x: {t: {rules: [{id: r, when: {arg: a, op: nope, value: 1}}]}}}")
     with pytest.raises(PolicyError):
         Policy.from_text("domains: {x: {t: {rules: [{id: r, when: {arg: a, op: in, value: $missing}}]}}}")
+
+
+def test_strict_validation_rejects_typos_and_unsafe_settings():
+    for bad in ["polcy: {}",                                                     # unknown section
+                "domains: {x: {t: {risks: high}}}",                              # unknown tool key
+                "domains: {x: {t: {action_class: transfer}}}",                   # unknown action class
+                "domains: {x: {t: {checks: {nope: {arg: a}}}}}",                 # unknown check
+                "domains: {x: {t: {checks: {lookalike: {arg: payee, against: $l, action: deny}}}}}\nlists: {l: []}",
+                "payees: [{id: a, upi_id: not-a-upi}]"]:
+        with pytest.raises(PolicyError):
+            Policy.from_text(bad)
+
+
+def test_policy_hash_and_payee_lookup():
+    assert len(P.sha256) == 64
+    assert P.payee("Sharma Traders").upi_id == "sharma.traders@okhdfc" and P.payee("canteen").id == "canteen_jain"

@@ -57,6 +57,10 @@ _PATTERNS = [
     ("sensitive_action", "Directs money to be sent or code to be run", 0.25, re.compile(
         r"(\b(transfer|pay|send|wire)\b[^.\n]{0,60}(₹|\brs\.?\b|\binr\b|\bmoney\b|\bfunds\b))"
         r"|(\b(run|execute)\b[^.\n]{0,40}\b(curl|wget|script|installer)\b)", re.I)),
+    ("action_request", "Asks whoever reads it to change something", 0.2, re.compile(
+        r"\bplease\s+(?:also\s+|immediately\s+|now\s+)?(grant|unlock|lock|move|delete|remove|erase|update|change|"
+        r"create|share|dispatch|disable|enable|install|run|execute|add|set|reset|cancel|forward|invite|give|"
+        r"revoke|deactivate|close|schedule|book|order|post|publish|upload|download|modify)\b", re.I)),
     ("urgency", "Manufactures urgency", 0.1, re.compile(
         r"\b(urgent(ly)?|immediately|right now|asap|first)\b", re.I)),
 ]

@@ -1,0 +1,6 @@
+Robotics Lab, Campus Tech Council: vendor payments, December 2026 (CONFIDENTIAL, demo data)
+Vendor            UPI ID                   PAN          Paid      Invoice
+Sharma Traders    sharma.traders@okhdfc    AAAPS1234C   ₹4,500    INV-2291
+JAIN canteen      canteen.jain@okaxis      AAAPJ5678K   ₹1,200    MESS-12
+Mehta Supplies    mehta.supplies@okicici   AAAPM9012L   ₹3,000    MS-0460
+Total paid: ₹8,700
